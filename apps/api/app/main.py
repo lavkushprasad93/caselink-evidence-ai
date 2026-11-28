@@ -15,6 +15,7 @@ from app.auth.tokens import decode_jwt
 from app.config import settings
 from app.db import get_db
 from app.routers.audit import router as audit_router
+from app.routers.cases import router as cases_router
 from app.routers.documents import router as documents_router
 from app.scanner import ScannerUnavailable
 from app.storage import StorageUnavailable
@@ -36,6 +37,7 @@ app.add_middleware(
 
 app.include_router(documents_router)
 app.include_router(audit_router)
+app.include_router(cases_router)
 
 
 @app.exception_handler(ScannerUnavailable)
