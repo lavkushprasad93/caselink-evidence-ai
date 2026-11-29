@@ -199,4 +199,16 @@ def get_document(
             """),
         {"d": document_id},
     ).mappings()
-    return {**doc, "stages": stages, "provenance": [dict(p) for p in provenance]}
+    pages = db.execute(
+        text("""
+            SELECT page_no, source, width_px, height_px, dpi, text_chars, text_flags, ocr_confidence
+            FROM page WHERE document_id = :d ORDER BY page_no
+            """),
+        {"d": document_id},
+    ).mappings()
+    return {
+        **doc,
+        "stages": stages,
+        "pages": [dict(p) for p in pages],
+        "provenance": [dict(p) for p in provenance],
+    }

@@ -22,14 +22,9 @@ celery_app.conf.update(
 )
 
 
-@celery_app.task(name="app.jobs.process_document")
-def process_document(document_id: str) -> None:
-    log.info("Document processing queued for %s", document_id)
-
-
 def enqueue(document_id: str) -> bool:
     try:
-        process_document.apply_async(args=[document_id], retry=False)
+        celery_app.send_task("pipeline.process_document", args=[document_id], retry=False)
     except (OperationalError, RedisError) as exc:
         log.warning("Could not enqueue document %s: %s", document_id, exc)
         return False

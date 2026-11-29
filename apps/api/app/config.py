@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     )
     minio_secure: bool = False
     originals_bucket: str = "originals"
+    derived_bucket: str = "derived"
     originals_retention_mode: Literal["GOVERNANCE", "COMPLIANCE"] = "GOVERNANCE"
     originals_retention_days: int = Field(default=1, ge=1)
     clamav_host: str = "localhost"
