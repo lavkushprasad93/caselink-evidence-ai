@@ -1,8 +1,20 @@
 import { Link, useParams } from 'react-router-dom'
+import type { PageInfo, PageSource } from '../api/types'
 import { useApi } from '../api/context'
 import { ErrorNotice, HashValue, Loading, Notice, PageTitle, StatusBadge, buttonSecondary } from '../components/ui'
 import { formatBytes, formatDateTime } from '../lib/format'
 import { useAsync } from '../lib/useAsync'
+
+const PAGE_SOURCE: Record<PageSource, { label: string; needsOcr: boolean }> = {
+  text_layer: { label: 'Embedded text', needsOcr: false },
+  text_layer_suspect: { label: 'Embedded text is damaged; will be read with OCR', needsOcr: true },
+  scanned: { label: 'Scanned image; will be read with OCR', needsOcr: true },
+  image: { label: 'Image; will be read with OCR', needsOcr: true },
+}
+
+function damagedCount(page: PageInfo): number {
+  return Object.values(page.text_flags ?? {}).reduce((a, b) => a + b, 0)
+}
 
 export function DocumentPage() {
   const { caseId = '', documentId = '' } = useParams()
@@ -62,7 +74,12 @@ export function DocumentPage() {
             <li key={s.stage} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
               <span>
                 {s.label}
-                {s.detail && <span className="ml-2 text-red-800">{s.detail}</span>}
+                {s.detail && (
+                  <span className={`ml-2 ${s.status === 'failed' ? 'text-red-800' : 'text-slate-600'}`}>
+                    {' '}
+                    {s.detail}
+                  </span>
+                )}
               </span>
               <span className="flex items-center gap-3">
                 {s.updated_at && <span className="text-xs text-slate-500">{formatDateTime(s.updated_at)}</span>}
@@ -79,6 +96,47 @@ export function DocumentPage() {
           </div>
         )}
       </section>
+
+      {data.pages.length > 0 && (
+        <section aria-labelledby="pages" className="mt-6 rounded border border-slate-200 bg-white p-6">
+          <h2 id="pages" className="mb-3 text-lg font-semibold">
+            Pages ({data.pages.length})
+          </h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <caption className="sr-only">Pages of this document and where their text comes from</caption>
+              <thead className="text-slate-600">
+                <tr>
+                  <th scope="col" className="py-1 pr-4">Page</th>
+                  <th scope="col" className="py-1 pr-4">Text source</th>
+                  <th scope="col" className="py-1">Image</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.pages.map((p) => {
+                  const src = p.source ? PAGE_SOURCE[p.source] : null
+                  const damaged = damagedCount(p)
+                  return (
+                    <tr key={p.page_no} className="border-t border-slate-100 align-top">
+                      <td className="py-1 pr-4">{p.page_no}</td>
+                      <td className="py-1 pr-4">
+                        {src?.label ?? 'Not examined yet'}
+                        {p.source === 'text_layer_suspect' && damaged > 0 && (
+                          <span className="ml-2 text-xs text-amber-800">({damaged} unreadable characters found)</span>
+                        )}
+                      </td>
+                      <td className="py-1">
+                        {p.width_px && p.height_px ? `${p.width_px} × ${p.height_px}` : '-'}
+                        {p.dpi ? ` at ${p.dpi} dpi` : ''}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <section aria-labelledby="history" className="mt-6 rounded border border-slate-200 bg-white p-6">
         <h2 id="history" className="mb-3 text-lg font-semibold">

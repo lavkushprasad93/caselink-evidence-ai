@@ -236,7 +236,7 @@ const stages = (over: Record<string, Partial<DocumentDetail['stages'][number]>> 
   ].map(([stage, label, status]) => ({ stage, label, status, detail: null, updated_at: null, ...over[stage] }) as DocumentDetail['stages'][number])
 
 const aDocDetail = (s = stages()): DocumentDetail => ({
-  ...aDoc(), case_id: 'c1', storage_uri: 's3://originals/c1/abc/fir101.pdf', stages: s,
+  ...aDoc(), case_id: 'c1', storage_uri: 's3://originals/c1/abc/fir101.pdf', stages: s, pages: [],
   provenance: [{ action: 'UPLOAD', actor: 'alice', tool: 'api', tool_version: '0.1.0', input_hash: 'x', output_hash: 'x', ts: '2026-03-04T10:05:00Z' }],
 })
 const renderDoc = (detail: DocumentDetail) =>
@@ -266,6 +266,38 @@ describe('DocumentPage', () => {
     expect(screen.getByText('Failed')).toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
     expect(screen.queryByText(/stay queued/i)).toBeNull()
+  })
+
+  it('shows what each page is and which will be read with OCR', async () => {
+    const detail = aDocDetail(stages({ pages: { status: 'done', detail: '3 pages: 1 with embedded text, 2 to be read with OCR' } }))
+    detail.pages = [
+      { page_no: 1, source: 'text_layer', width_px: 2481, height_px: 3508, dpi: 300, text_chars: 1400, text_flags: {}, ocr_confidence: null },
+      { page_no: 2, source: 'text_layer_suspect', width_px: 2481, height_px: 3508, dpi: 300, text_chars: 300, text_flags: { unmapped_glyphs: 30, control_chars: 2 }, ocr_confidence: null },
+      { page_no: 3, source: 'scanned', width_px: 2482, height_px: 3508, dpi: 300, text_chars: 0, text_flags: {}, ocr_confidence: null },
+    ]
+    renderDoc(detail)
+    expect(await screen.findByRole('heading', { name: 'Pages (3)' })).toBeInTheDocument()
+    const rows = within(screen.getByRole('table', { name: /pages of this document/i })).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(3)
+    expect(within(rows[0]).getByText('Embedded text')).toBeInTheDocument()
+    expect(within(rows[1]).getByText(/damaged; will be read with OCR/i)).toBeInTheDocument()
+    expect(within(rows[1]).getByText('(32 unreadable characters found)')).toBeInTheDocument()
+    expect(within(rows[2]).getByText(/scanned image; will be read with OCR/i)).toBeInTheDocument()
+    expect(within(rows[0]).getByText(/2481 × 3508 at 300 dpi/)).toBeInTheDocument()
+  })
+
+  it('does not show a Pages section before the pages have been examined', async () => {
+    renderDoc(aDocDetail())
+    await screen.findByRole('heading', { name: 'fir101.pdf' })
+    expect(screen.queryByRole('heading', { name: /^Pages/ })).toBeNull()
+  })
+
+  it('shows a finished step\'s detail in a neutral colour and a failed step\'s in red', async () => {
+    renderDoc(aDocDetail(stages({ pages: { status: 'done', detail: '1 page: 1 with embedded text' }, ocr: { status: 'failed', detail: 'engine crashed' } })))
+    const detail = await screen.findByText('1 page: 1 with embedded text')
+    expect(detail).not.toHaveClass('text-red-800')
+    expect(detail.parentElement).toHaveTextContent('Split into pages 1 page: 1 with embedded text')
+    expect(screen.getByText('engine crashed')).toHaveClass('text-red-800')
   })
 
   it('reports a document that cannot be opened', async () => {

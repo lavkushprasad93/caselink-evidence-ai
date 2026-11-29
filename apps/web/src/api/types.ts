@@ -35,10 +35,22 @@ export interface ProvenanceEvent {
   output_hash: string | null
   ts: string
 }
+export type PageSource = 'text_layer' | 'text_layer_suspect' | 'scanned' | 'image'
+export interface PageInfo {
+  page_no: number
+  source: PageSource | null
+  width_px: number | null
+  height_px: number | null
+  dpi: number | null
+  text_chars: number | null
+  text_flags: Record<string, number> | null
+  ocr_confidence: number | null
+}
 export interface DocumentDetail extends DocumentSummary {
   case_id: string
   storage_uri: string
   stages: Stage[]
+  pages: PageInfo[]
   provenance: ProvenanceEvent[]
 }
 export interface UploadResult {

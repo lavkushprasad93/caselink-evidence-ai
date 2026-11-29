@@ -1,6 +1,5 @@
-"""Original files go to a MinIO bucket with Object Lock."""
+"""Original files go to a MinIO bucket with Object Lock (WORM) so they cannot be changed or deleted."""
 
-import io
 import logging
 import uuid
 from threading import Lock
@@ -24,6 +23,10 @@ class StorageUnavailable(Exception):
 class ObjectStore(Protocol):
     def put(self, key: str, stream: BinaryIO, size: int, content_type: str) -> str:
         """Store the object and return its s3:// URI."""
+        ...
+
+    def get(self, key: str) -> bytes:
+        """Read a whole object."""
         ...
 
 
@@ -62,31 +65,48 @@ class MinioStore:
             )
         log.info("Bucket %s has object lock (%s, %s days)", self.bucket, mode, days)
 
+    def ensure_plain_bucket(self) -> None:
+        try:
+            if not self.client.bucket_exists(self.bucket):
+                try:
+                    self.client.make_bucket(self.bucket)
+                except S3Error as exc:
+                    if exc.code not in {"BucketAlreadyOwnedByYou", "BucketAlreadyExists"}:
+                        raise
+        except (MinioException, HTTPError, OSError) as exc:
+            raise StorageUnavailable("Could not prepare the derived MinIO bucket.") from exc
+
+    def get(self, key: str) -> bytes:
+        try:
+            response = self.client.get_object(self.bucket, key)
+            try:
+                return response.read()
+            finally:
+                response.close()
+                response.release_conn()
+        except (MinioException, HTTPError, OSError) as exc:
+            raise StorageUnavailable("Could not read the object from MinIO.") from exc
+
     def put(self, key: str, stream: BinaryIO, size: int, content_type: str) -> str:
         try:
-            self.client.put_object(
-                self.bucket,
-                key,
-                stream,
-                size,
-                content_type=content_type,
-            )
+            self.client.put_object(self.bucket, key, stream, size, content_type=content_type)
         except (MinioException, HTTPError, OSError) as exc:
             raise StorageUnavailable("Could not store the object in MinIO.") from exc
         return f"s3://{self.bucket}/{key}"
 
 
-def make_store() -> MinioStore:
+def make_store(bucket: str | None = None) -> MinioStore:
     client = Minio(
         settings.minio_endpoint,
         access_key=settings.minio_access_key,
         secret_key=settings.minio_secret_key,
         secure=settings.minio_secure,
     )
-    return MinioStore(client, settings.originals_bucket)
+    return MinioStore(client, bucket or settings.originals_bucket)
 
 
 _ready_store: MinioStore | None = None
+_ready_derived: MinioStore | None = None
 _store_lock = Lock()
 
 
@@ -97,15 +117,27 @@ def get_store() -> ObjectStore:
         if _ready_store is None:
             store = make_store()
             store.ensure_bucket(
-                settings.originals_retention_mode,
-                settings.originals_retention_days,
+                settings.originals_retention_mode, settings.originals_retention_days
             )
             _ready_store = store
         return _ready_store
 
 
+def get_derived_store() -> ObjectStore:
+    """Return a store for regenerable outputs such as page images."""
+    global _ready_derived
+    with _store_lock:
+        if _ready_derived is None:
+            store = make_store(settings.derived_bucket)
+            store.ensure_plain_bucket()
+            _ready_derived = store
+        return _ready_derived
+
+
 def selftest(store: MinioStore) -> None:
     """Upload, read, and attempt to delete a uniquely named object."""
+    import io
+
     key = f"selftest/{uuid.uuid4()}.txt"
     data = b"caselink storage self-test"
     result = store.client.put_object(
@@ -146,8 +178,7 @@ def selftest(store: MinioStore) -> None:
         )
 
 
-if __name__ == "__main__":
-    import logging
+if __name__ == "__main__":  # python -m app.storage [--selftest]
     import sys
 
     logging.basicConfig(level=logging.INFO)
